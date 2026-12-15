@@ -1,39 +1,86 @@
+"""Validate synthetic transaction attempts and compute diagnostic indicators."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
 import pandas as pd
+import numpy as np
 
-df = pd.read_csv("data/raw/transactions_raw.csv")
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "data/raw/transactions_raw_sample.csv"
+REQUIRED = {"transaction_id", "user_id", "merchant_id", "amount", "status",
+            "failure_reason", "payment_method", "issuing_bank", "timestamp",
+            "processing_time_ms", "is_fraud"}
 
-print("Total rows:", len(df))
 
-# 1. Failure Rate
-failure_rate = (df['status'] == 'FAILED').mean() * 100
-print("Failure Rate (%):", round(failure_rate, 2))
+def validate(df):
+    missing = REQUIRED - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns: {sorted(missing)}")
+    if df.empty:
+        raise ValueError("Empty transaction dataset")
+    df = df.copy()
+    for col in ("transaction_id", "user_id", "merchant_id", "payment_method", "issuing_bank"):
+        if df[col].isna().any() or df[col].astype(str).str.strip().eq("").any():
+            raise ValueError(f"Missing identifier/category: {col}")
+    if df["transaction_id"].astype(str).str.strip().duplicated().any():
+        raise ValueError("Duplicate transaction ID")
+    if not df["status"].isin(["SUCCESS", "FAILED"]).all():
+        raise ValueError("Invalid transaction status")
+    for col in ("amount", "processing_time_ms", "is_fraud"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+        if not np.isfinite(df[col]).all() or (df[col] < 0).any():
+            raise ValueError(f"Invalid numeric value: {col}")
+    if (df["amount"] <= 0).any() or not df["is_fraud"].isin([0, 1]).all():
+        raise ValueError("Amount must be positive and fraud flag binary")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    if df["timestamp"].isna().any():
+        raise ValueError("Invalid timestamp")
+    # Missing failure reasons are a diagnostic limitation, not a failed data gate.
+    return df
 
-# 2. NULL Failure Reasons
-failed_df = df[df['status'] == 'FAILED']
-null_failure_pct = failed_df['failure_reason'].isna().mean() * 100
-print("Unexplained Failures (%):", round(null_failure_pct, 2))
 
-# 3. Merchant Concentration (Top 5)
-failed_gmv = failed_df.groupby('merchant_id')['amount'].sum().sort_values(ascending=False)
-top5_share = failed_gmv.head(5).sum() / failed_gmv.sum() * 100
-print("Top 5 Merchants Contribution to Failed GMV (%):", round(top5_share, 2))
+def ratio(a, b):
+    return a / b if b else None
 
-# 4. Peak Hour Analysis
-df['hour'] = pd.to_datetime(df['timestamp']).dt.hour
-peak = df[df['hour'].between(19, 22)]
 
-peak_failure_rate = (peak['status'] == 'FAILED').mean() * 100
-overall_failure_rate = (df['status'] == 'FAILED').mean() * 100
+def diagnostics(df):
+    df = validate(df)
+    failed = df[df["status"] == "FAILED"]
+    reasons = failed["failure_reason"].fillna("").astype(str).str.strip().str.upper()
+    unknown = reasons.isin(["", "UNKNOWN"]).sum()
+    peak = df[df["timestamp"].dt.hour.between(19, 22)]
+    banks = df.groupby("issuing_bank")["status"].agg(
+        attempts="size", failures=lambda s: (s == "FAILED").sum())
+    failed_value = failed["amount"].sum()
+    top_value = failed.groupby("merchant_id")["amount"].sum().nlargest(5).sum()
+    return {
+        "attempts": len(df), "failures": len(failed),
+        "failure_rate": ratio(len(failed), len(df)),
+        "failed_attempt_value_inr": float(failed_value),
+        "unclassified_failure_count": int(unknown),
+        "unclassified_failure_rate": ratio(unknown, len(failed)),
+        "top5_failed_value_share": ratio(top_value, failed_value),
+        "peak_attempts": len(peak), "peak_failures": int((peak["status"] == "FAILED").sum()),
+        "peak_failure_rate": ratio((peak["status"] == "FAILED").sum(), len(peak)),
+        "simulated_fraud_flag_rate": ratio(df["is_fraud"].sum(), len(df)),
+        "bank_counts": banks.reset_index().to_dict(orient="records"),
+    }
 
-print("Peak Hour Failure Rate (%):", round(peak_failure_rate, 2))
-print("Overall Failure Rate (%):", round(overall_failure_rate, 2))
 
-# 5. Bank Spike (SBI during peak)
-sbi_peak = df[(df['issuing_bank'] == 'SBI') & (df['hour'].between(19, 22))]
-sbi_peak_failure = (sbi_peak['status'] == 'FAILED').mean() * 100
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=SAMPLE)
+    args = parser.parse_args()
+    try:
+        result = diagnostics(pd.read_csv(args.input))
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Synthetic diagnostic scenario; not evidence about real institutions.")
+    for key, value in result.items():
+        print(f"{key}: {value if value is not None else 'N/A'}")
+    print("Failed attempt value is not lost revenue or unsettled funds. Associations do not establish root causes.")
 
-print("SBI Peak Failure Rate (%):", round(sbi_peak_failure, 2))
 
-# 6. Fraud Rate
-fraud_rate = df['is_fraud'].mean() * 100
-print("Fraud Rate (%):", round(fraud_rate, 2))
+if __name__ == "__main__":
+    main()

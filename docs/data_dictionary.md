@@ -1,36 +1,19 @@
-# Data Dictionary
+# Data dictionary
 
-This dataset represents simulated payment transactions used for monitoring system performance and fraud detection.
+One row per simulated payment attempt.
 
----
+| Field | Definition |
+| --- | --- |
+| transaction_id | Unique attempt ID |
+| user_id | Synthetic user identifier |
+| merchant_id | Synthetic merchant identifier |
+| amount | Attempted payment amount in INR |
+| status | SUCCESS or FAILED |
+| failure_reason | Scenario reason; missing means unclassified |
+| payment_method | Synthetic payment method label |
+| issuing_bank | Synthetic issuer label |
+| timestamp | Simulated local timestamp, no timezone supplied |
+| processing_time_ms | Simulated nonnegative processing duration |
+| is_fraud | Binary simulated flag, not confirmed fraud |
 
-## Columns
-
-| Column Name | Description |
-|------------|------------|
-| transaction_id | Unique identifier for each transaction |
-| user_id | Unique identifier for customer |
-| merchant_id | Identifier for merchant |
-| amount | Transaction value (₹) |
-| timestamp | Date and time of transaction |
-| status | Transaction outcome (SUCCESS / FAILED) |
-| failure_reason | Reason for failure (if applicable) |
-| issuing_bank | Bank processing the transaction |
-| payment_method | Mode of payment (Card, UPI, Wallet) |
-| risk_level | Derived risk classification (High / Medium / Low) |
-
----
-
-## Derived Fields
-
-- **Failure Rate** → % of failed transactions
-- **Failed GMV** → Total value of failed transactions
-- **Success Rate** → % of successful transactions
-- **Risk Level** → Based on transaction patterns and rules
-
----
-
-## Notes
-
-- UNKNOWN failures represent system-level or unidentified errors
-- Data is synthetically generated to simulate real-world scenarios
+Failure rate = failed attempts / all attempts. Failed attempt value = sum of failed amounts. Legacy SQL GMV aliases are attempted value, not realized revenue. Risk heuristics identify review candidates only.

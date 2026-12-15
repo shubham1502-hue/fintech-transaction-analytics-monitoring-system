@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 
 np.random.seed(42)
+random.seed(42)
 
 NUM_ROWS = 50000
 
@@ -75,6 +76,7 @@ for i in range(NUM_ROWS):
     processing_time = np.random.normal(1200, 300)
     if is_peak_hour(hour):
         processing_time += 500
+    processing_time = max(0.0, processing_time)
 
     is_fraud = 0
     if np.random.rand() < 0.02:
